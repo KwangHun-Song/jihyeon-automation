@@ -257,7 +257,66 @@ openpyxl>=3.1.0
 
 ---
 
-## 7. 실행 시나리오
+## 7. 환경 구성 가이드 (새 PC 기준)
+
+### 사전 조건
+
+- Windows OS
+- Microsoft Outlook 설치 및 계정 로그인 상태
+- Python 3.10 이상 설치 (`python --version` 으로 확인)
+- Git 설치
+
+### 설치 및 초기 설정 (순서대로 실행)
+
+```bash
+# 1. 저장소 클론
+git clone <repository-url>
+cd jihyeon_automation
+
+# 2. 가상 환경 생성 및 활성화
+python -m venv .venv
+.venv\Scripts\activate
+
+# 3. 의존성 설치
+pip install -r requirements.txt
+
+# 4. 첨부파일 저장 폴더 생성
+mkdir output
+
+# 5. 메일 제목 필터 파일 생성
+#    아래 명령으로 filter.txt 를 만들고, 원하는 정규표현식 패턴을 한 줄씩 입력한다.
+copy NUL filter.txt
+notepad filter.txt
+```
+
+### `filter.txt` 작성 방법
+
+```
+# filter.txt
+# '#' 으로 시작하는 줄은 주석, 빈 줄은 무시됨
+# 패턴은 Python 정규표현식(re.search) 문법을 사용
+# 여러 패턴은 OR 조건으로 동작
+
+\[일일보고\].*
+주간.*리포트
+```
+
+### 실행
+
+```bash
+# 첨부파일 수집
+python src/main.py fetch
+
+# 월별 통합 엑셀 생성 (예: 3월)
+python src/main.py merge --month 3
+
+# 수집 + 통합 한 번에
+python src/main.py fetch merge --month 3
+```
+
+---
+
+## 8. 실행 시나리오
 
 ### 시나리오 A: 오늘 수신된 메일의 첨부파일 수집
 
@@ -294,7 +353,7 @@ python src/main.py fetch merge --month 3
 
 ---
 
-## 8. 미확정 사항 (구현 전 확인 필요)
+## 9. 미확정 사항 (구현 전 확인 필요)
 
 - [ ] filter.txt 에 들어갈 초기 정규표현식 패턴 확정
 - [ ] 첨부 엑셀 내 시트가 여러 개인 경우: 첫 번째 시트만 가져올지 전부 가져올지
