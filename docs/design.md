@@ -159,18 +159,65 @@ month, year 입력
 
 ---
 
-## 3. 설정 관리
+## 3. 필터 설정 파일 (`filter.txt`)
+
+메일 제목 필터 패턴을 코드 외부 파일로 관리한다.
+스크립트 실행 디렉토리에 `filter.txt` 파일을 두고, 한 줄에 하나의 정규표현식 패턴을 작성한다.
+
+### 파일 형식
+
+```
+# filter.txt (# 으로 시작하는 줄은 주석)
+\[일일보고\].*
+주간.*리포트
+```
+
+- 빈 줄과 `#` 주석 줄은 무시
+- 패턴이 여러 개이면 **OR 조건**으로 동작 (하나라도 일치하면 대상 메일)
+- Python `re` 모듈의 정규표현식 문법 사용
+
+### 로딩 함수 (`mail_reader.py` 내)
+
+```python
+def load_filter_patterns(filter_file: Path = Path("filter.txt")) -> list[str]:
+    """
+    filter.txt 를 읽어 유효한 정규표현식 패턴 목록을 반환한다.
+    파일이 없으면 오류 메시지 출력 후 종료.
+    패턴이 유효하지 않은 정규표현식이면 해당 줄을 건너뜀 (경고 출력).
+    """
+
+def match_subject(subject: str, patterns: list[str]) -> bool:
+    """
+    메일 제목이 패턴 목록 중 하나라도 일치(re.search)하면 True 반환.
+    """
+```
+
+### 필터링 2단계 구조
+
+Outlook COM API는 정규표현식을 직접 지원하지 않으므로 아래 두 단계로 처리한다.
+
+```
+[1단계] Outlook Restrict() — 서버 측 빠른 필터
+    └─ 첨부파일이 있는 메일만 사전 추출 (속도 최적화)
+    └─ DASL 쿼리 예시:
+       "@SQL=""urn:schemas:httpmail:hasattachment"" = True"
+
+[2단계] Python re.search() — 정밀 정규표현식 필터
+    └─ filter.txt 의 패턴을 메일 제목에 적용
+    └─ 하나라도 일치하면 대상 메일로 확정
+```
+
+---
+
+## 4. 설정 관리
 
 하드코딩을 피하기 위해 `config.py` 에 설정값을 분리한다.
 
 ```python
 # config.py
 
-# 메일 필터 조건 (운영 환경에 맞게 수정)
-MAIL_FILTER = {
-    "sender": "",           # 발신자 이메일 주소 (빈 문자열 = 필터 안 함)
-    "subject_keyword": "",  # 제목 키워드 (빈 문자열 = 필터 안 함)
-}
+# filter.txt 파일 경로 (스크립트 실행 디렉토리 기준)
+FILTER_FILE = "filter.txt"
 
 # 첨부파일 저장 경로 (프로젝트 루트 기준 상대 경로)
 OUTPUT_DIR = "output"
@@ -181,7 +228,7 @@ REPORT_DIR = "output"
 
 ---
 
-## 4. 디렉토리 구조
+## 5. 디렉토리 구조
 
 ```
 jihyeon_automation/
@@ -194,13 +241,14 @@ jihyeon_automation/
 │   ├── excel_merger.py         # 월별 엑셀 통합
 │   └── config.py               # 설정값 모음
 ├── output/                     # 첨부파일 저장 폴더 (git 미추적)
+├── filter.txt                  # 메일 제목 정규표현식 패턴 (사용자 편집)
 ├── requirements.txt
 └── .gitignore
 ```
 
 ---
 
-## 5. 의존성 (`requirements.txt`)
+## 6. 의존성 (`requirements.txt`)
 
 ```
 pywin32>=306
@@ -209,7 +257,7 @@ openpyxl>=3.1.0
 
 ---
 
-## 6. 실행 시나리오
+## 7. 실행 시나리오
 
 ### 시나리오 A: 오늘 수신된 메일의 첨부파일 수집
 
@@ -246,9 +294,9 @@ python src/main.py fetch merge --month 3
 
 ---
 
-## 7. 미확정 사항 (구현 전 확인 필요)
+## 8. 미확정 사항 (구현 전 확인 필요)
 
-- [ ] 메일 필터링 기준: 발신자 주소 / 제목 키워드 정확한 값
+- [ ] filter.txt 에 들어갈 초기 정규표현식 패턴 확정
 - [ ] 첨부 엑셀 내 시트가 여러 개인 경우: 첫 번째 시트만 가져올지 전부 가져올지
 - [ ] 통합 엑셀의 저장 위치: `output/` 와 같은 폴더 vs 별도 폴더
 - [ ] 연도 처리: 기본값을 현재 연도로 할지, 항상 명시적으로 입력받을지
