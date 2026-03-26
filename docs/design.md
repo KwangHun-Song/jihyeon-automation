@@ -1,0 +1,254 @@
+# 설계 문서
+
+## 1. 아키텍처 개요
+
+```
+┌─────────────────────────────────────────────────────┐
+│                      main.py                        │
+│              CLI 진입점 / 명령 라우팅                  │
+└────────────────┬────────────────┬───────────────────┘
+                 │                │
+        fetch 명령               merge 명령
+                 │                │
+                 ▼                ▼
+       ┌──────────────┐   ┌──────────────────┐
+       │ mail_reader  │   │  excel_merger    │
+       │ .py          │   │  .py             │
+       │              │   │                  │
+       │ Outlook COM  │   │ output/ 폴더 탐색 │
+       │ 메일 필터링   │   │ 월별 파일 수집    │
+       │ 첨부파일 저장 │   │ 시트 복사 & 통합  │
+       └──────┬───────┘   └──────────────────┘
+              │
+              ▼
+         output/
+         ├── 0101.xlsx
+         ├── 0102.xlsx
+         └── ...
+```
+
+---
+
+## 2. 모듈 설계
+
+### 2-1. `main.py` — CLI 진입점
+
+**역할**: 커맨드라인 인자를 파싱하여 각 모듈을 호출한다.
+
+```
+명령어:
+  python main.py fetch              # 메일 수집 및 첨부파일 저장
+  python main.py merge --month <M>  # 월별 통합 엑셀 생성
+  python main.py fetch merge --month <M>  # 두 작업 연속 실행
+```
+
+**사용 라이브러리**: `argparse`
+
+---
+
+### 2-2. `mail_reader.py` — Outlook 메일 읽기 및 첨부파일 저장
+
+**역할**: Outlook COM API를 통해 메일을 필터링하고 첨부 엑셀 파일을 저장한다.
+
+#### 주요 함수
+
+```python
+def get_outlook_inbox() -> win32com.client.Dispatch:
+    """Outlook 애플리케이션에 연결하고 받은편지함 폴더를 반환한다."""
+
+def filter_target_mails(inbox, filter_config: dict) -> list:
+    """
+    필터 조건에 맞는 메일 목록을 반환한다.
+
+    filter_config 예시:
+    {
+        "sender": "jihyeon@example.com",   # 발신자 이메일 (부분 일치)
+        "subject_keyword": "[일일보고]",     # 제목 포함 키워드
+    }
+    """
+
+def save_attachment(mail_item, output_dir: Path) -> Path | None:
+    """
+    메일에서 .xlsx 첨부파일을 찾아 output_dir에 저장한다.
+    파일명: 메일 수신 날짜 기준 {MMDD}.xlsx
+    이미 같은 이름의 파일이 존재하면 덮어쓰지 않고 건너뛴다.
+    반환: 저장된 파일 경로 (없으면 None)
+    """
+
+def fetch_attachments(filter_config: dict, output_dir: Path) -> list[Path]:
+    """
+    전체 수집 흐름을 실행한다.
+    반환: 저장 성공한 파일 경로 목록
+    """
+```
+
+#### 처리 흐름
+
+```
+Outlook 연결
+    └─ 받은편지함 접근
+        └─ 메일 순회
+            └─ 필터 조건 확인 (발신자 / 제목 키워드)
+                └─ 조건 일치 시: 첨부파일 탐색
+                    └─ .xlsx 파일 존재 시: {MMDD}.xlsx 로 output/ 에 저장
+```
+
+#### 예외 처리
+
+| 상황 | 처리 방식 |
+|------|---------|
+| Outlook 미실행 / 미로그인 | 명확한 오류 메시지 출력 후 종료 |
+| 첨부파일 없는 메일 | 건너뜀 (로그 출력) |
+| 동일 날짜 파일 이미 존재 | 건너뜀 (덮어쓰기 안 함, 로그 출력) |
+| 첨부파일이 여러 개인 메일 | 첫 번째 .xlsx 파일만 저장 |
+
+---
+
+### 2-3. `excel_merger.py` — 월별 엑셀 통합 파일 생성
+
+**역할**: output/ 폴더에서 특정 월의 파일들을 찾아 하나의 엑셀로 통합한다.
+
+#### 주요 함수
+
+```python
+def find_monthly_files(output_dir: Path, month: int) -> list[Path]:
+    """
+    output_dir 에서 {MMDD}.xlsx 패턴의 파일 중
+    지정한 월(month)에 해당하는 파일을 날짜 순으로 반환한다.
+    예: month=3 → [0301.xlsx, 0302.xlsx, ..., 0326.xlsx]
+    """
+
+def copy_sheet(src_wb, dst_wb, sheet_name: str) -> None:
+    """
+    src_wb의 활성 시트를 dst_wb에 sheet_name으로 복사한다.
+    """
+
+def merge_to_excel(files: list[Path], output_path: Path) -> None:
+    """
+    files 목록의 각 엑셀 파일을 읽어 단일 엑셀 파일로 통합한다.
+    시트 이름: 각 파일의 stem (예: '0301')
+    결과 파일: output_path 에 저장
+    """
+
+def create_monthly_report(output_dir: Path, month: int, year: int) -> Path:
+    """
+    전체 통합 흐름을 실행한다.
+    결과 파일명: {YYYY}_{MM}.xlsx  (예: 2025_03.xlsx)
+    반환: 생성된 파일 경로
+    """
+```
+
+#### 처리 흐름
+
+```
+month, year 입력
+    └─ output/ 에서 해당 월 파일 목록 수집 (날짜 순 정렬)
+        └─ 새 워크북 생성
+            └─ 각 파일 순회
+                └─ 파일 열기 → 활성 시트 읽기 → 새 워크북에 시트로 추가
+        └─ {YYYY}_{MM}.xlsx 로 저장
+```
+
+#### 예외 처리
+
+| 상황 | 처리 방식 |
+|------|---------|
+| 해당 월 파일 없음 | 오류 메시지 출력 후 종료 |
+| 개별 파일 읽기 실패 | 해당 파일 건너뜀 (로그 출력), 나머지 계속 처리 |
+| 출력 파일 이미 존재 | 덮어쓰기 (실행 시 경고 출력) |
+
+---
+
+## 3. 설정 관리
+
+하드코딩을 피하기 위해 `config.py` 에 설정값을 분리한다.
+
+```python
+# config.py
+
+# 메일 필터 조건 (운영 환경에 맞게 수정)
+MAIL_FILTER = {
+    "sender": "",           # 발신자 이메일 주소 (빈 문자열 = 필터 안 함)
+    "subject_keyword": "",  # 제목 키워드 (빈 문자열 = 필터 안 함)
+}
+
+# 첨부파일 저장 경로 (프로젝트 루트 기준 상대 경로)
+OUTPUT_DIR = "output"
+
+# 통합 엑셀 저장 경로
+REPORT_DIR = "output"
+```
+
+---
+
+## 4. 디렉토리 구조
+
+```
+jihyeon_automation/
+├── docs/
+│   ├── concept.md
+│   └── design.md               # 이 문서
+├── src/
+│   ├── main.py                 # CLI 진입점
+│   ├── mail_reader.py          # Outlook 연동 및 첨부파일 저장
+│   ├── excel_merger.py         # 월별 엑셀 통합
+│   └── config.py               # 설정값 모음
+├── output/                     # 첨부파일 저장 폴더 (git 미추적)
+├── requirements.txt
+└── .gitignore
+```
+
+---
+
+## 5. 의존성 (`requirements.txt`)
+
+```
+pywin32>=306
+openpyxl>=3.1.0
+```
+
+---
+
+## 6. 실행 시나리오
+
+### 시나리오 A: 오늘 수신된 메일의 첨부파일 수집
+
+```bash
+python src/main.py fetch
+```
+
+```
+[INFO] Outlook 연결 완료
+[INFO] 받은편지함 메일 수 탐색 중...
+[INFO] 조건 일치 메일: 1건
+[INFO] 저장 완료: output/0326.xlsx
+[INFO] 완료. 저장된 파일: 1개
+```
+
+### 시나리오 B: 3월 통합 엑셀 생성
+
+```bash
+python src/main.py merge --month 3
+```
+
+```
+[INFO] 3월 파일 탐색 중... (output/)
+[INFO] 발견된 파일: 22개 (0303.xlsx ~ 0326.xlsx)
+[INFO] 통합 엑셀 생성 중...
+[INFO] 완료: output/2025_03.xlsx (시트 22개)
+```
+
+### 시나리오 C: 수집 + 통합 한 번에 실행
+
+```bash
+python src/main.py fetch merge --month 3
+```
+
+---
+
+## 7. 미확정 사항 (구현 전 확인 필요)
+
+- [ ] 메일 필터링 기준: 발신자 주소 / 제목 키워드 정확한 값
+- [ ] 첨부 엑셀 내 시트가 여러 개인 경우: 첫 번째 시트만 가져올지 전부 가져올지
+- [ ] 통합 엑셀의 저장 위치: `output/` 와 같은 폴더 vs 별도 폴더
+- [ ] 연도 처리: 기본값을 현재 연도로 할지, 항상 명시적으로 입력받을지
